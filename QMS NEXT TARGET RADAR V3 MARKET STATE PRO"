@@ -1,0 +1,773 @@
+
+instrument {
+    name = "QMS NEXT TARGET RADAR V3 MARKET STATE PRO",
+    short_name = "QMS TARGET V3",
+    icon = "indicators:MA",
+    overlay = true
+}
+
+-- =====================================================
+-- 1. CONFIGURACOES
+-- =====================================================
+
+input_group {
+    "TENDENCIA E MICRO MOVIMENTO",
+
+    periodo_curto = input(8, "Gradiente curto", input.integer, 3, 30, 1),
+    periodo_medio = input(30, "Gradiente medio", input.integer, 10, 80, 1),
+    periodo_micro = input(3, "Microtendencia", input.integer, 2, 10, 1)
+}
+
+input_group {
+    "ALVOS E ESTRUTURA",
+
+    periodo_alvo = input(20, "Periodo dos alvos", input.integer, 5, 60, 1),
+    periodo_estrutura = input(30, "Periodo da estrutura", input.integer, 10, 100, 1),
+    sensibilidade = input(3, "Sensibilidade dos pivos", input.integer, 2, 6, 1),
+    max_candles_alvo = input(12, "Horizonte do alvo", input.integer, 3, 30, 1)
+}
+
+input_group {
+    "QUALIDADE DO MICRO MOVIMENTO",
+
+    qualidade_minima = input(70, "Qualidade minima", input.integer, 40, 100, 5),
+    rejeicao_minima = input(0.15, "Rejeicao minima", input.double, 0.05, 0.60, 0.05),
+    rejeicao_bloqueio = input(0.45, "Rejeicao que bloqueia", input.double, 0.20, 0.80, 0.05),
+    limite_corpo = input(0.80, "Corpo minimo relativo", input.double, 0.30, 1.50, 0.05)
+}
+
+input_group {
+    "FILTROS DO RADAR",
+
+    limite_lateral = input(65, "Filtro lateral %", input.integer, 30, 90, 1),
+    confianca_minima = input(60, "Pontuacao direcional", input.integer, 40, 90, 5),
+    diferenca_minima = input(10, "Diferenca entre direcoes", input.integer, 5, 40, 5)
+}
+
+input_group {
+    "LINHA DE ESTADO",
+
+    mostrar_estado = input(true, "Mostrar linha de estado"),
+    mostrar_canal = input(true, "Mostrar canal"),
+    largura_estado = input(3, "Espessura da linha", input.integer, 1, 5, 1)
+}
+
+input_group {
+    "VISUAL DO RADAR",
+
+    mostrar_alvos = input(true, "Mostrar alvos"),
+    mostrar_entradas = input(true, "Mostrar entradas"),
+    mostrar_reversoes = input(true, "Mostrar reversoes"),
+    destacar_favorecido = input(true, "Destacar alvo favorecido")
+}
+
+-- =====================================================
+-- 2. GRADIENTE LINEAR
+-- =====================================================
+
+gradiente_curto =
+    (close - close[periodo_curto]) / periodo_curto
+
+gradiente_medio =
+    (close - close[periodo_medio]) / periodo_medio
+
+gradiente_anterior = gradiente_curto[1]
+gradiente_dois_atras = gradiente_curto[2]
+
+micro_alta =
+    close > close[periodo_micro]
+
+micro_baixa =
+    close < close[periodo_micro]
+
+gradiente_subindo =
+    gradiente_curto > gradiente_anterior
+
+gradiente_caindo =
+    gradiente_curto < gradiente_anterior
+
+aceleracao_alta =
+    gradiente_curto > gradiente_anterior and
+    gradiente_anterior > gradiente_dois_atras
+
+aceleracao_baixa =
+    gradiente_curto < gradiente_anterior and
+    gradiente_anterior < gradiente_dois_atras
+
+tendencia_alta =
+    gradiente_curto > 0 and
+    gradiente_medio > 0
+
+tendencia_baixa =
+    gradiente_curto < 0 and
+    gradiente_medio < 0
+
+-- =====================================================
+-- 3. CANAL MICRO
+-- =====================================================
+
+canal_topo = highest(high, 8)
+canal_fundo = lowest(low, 8)
+
+canal_centro =
+    (canal_topo + canal_fundo) / 2
+
+-- =====================================================
+-- 4. ALVOS PROXIMOS
+-- =====================================================
+
+alvo_superior =
+    highest(high[1], periodo_alvo)
+
+alvo_inferior =
+    lowest(low[1], periodo_alvo)
+
+distancia_alta =
+    alvo_superior - close
+
+distancia_baixa =
+    close - alvo_inferior
+
+amplitude_estrutura =
+    highest(high[1], periodo_estrutura) -
+    lowest(low[1], periodo_estrutura)
+
+-- =====================================================
+-- 5. AMPLITUDE E VELOCIDADE
+-- =====================================================
+
+range_1 = high[1] - low[1]
+range_2 = high[2] - low[2]
+range_3 = high[3] - low[3]
+range_4 = high[4] - low[4]
+range_5 = high[5] - low[5]
+
+media_range =
+    (range_1 + range_2 + range_3 +
+    range_4 + range_5) / 5
+
+corpo_atual = abs(close - open)
+corpo_1 = abs(close[1] - open[1])
+corpo_2 = abs(close[2] - open[2])
+corpo_3 = abs(close[3] - open[3])
+
+media_corpo =
+    (corpo_1 + corpo_2 + corpo_3) / 3
+
+-- =====================================================
+-- 6. LATERALIZACAO
+-- =====================================================
+
+amplitude_anterior =
+    highest(high[1], 5) -
+    lowest(low[1], 5)
+
+movimento =
+    abs(close - close[5])
+
+mercado_lateral =
+    amplitude_anterior > 0 and
+    movimento < amplitude_anterior *
+    (limite_lateral / 100)
+
+-- =====================================================
+-- 7. LINHA DINAMICA DE ESTADO DO MERCADO
+-- =====================================================
+
+estado_alta =
+    not mercado_lateral and
+    tendencia_alta and
+    gradiente_subindo
+
+estado_baixa =
+    not mercado_lateral and
+    tendencia_baixa and
+    gradiente_caindo
+
+estado_lateral =
+    mercado_lateral
+
+estado_transicao =
+    not estado_alta and
+    not estado_baixa and
+    not estado_lateral
+
+if mostrar_estado then
+
+    if estado_lateral then
+
+        plot(
+            canal_centro,
+            "ESTADO LATERAL",
+            "#FFD700",
+            largura_estado
+        )
+
+    elseif estado_alta then
+
+        plot(
+            canal_centro,
+            "ESTADO TENDENCIA ALTA",
+            "#00C853",
+            largura_estado
+        )
+
+    elseif estado_baixa then
+
+        plot(
+            canal_centro,
+            "ESTADO TENDENCIA BAIXA",
+            "#FF5252",
+            largura_estado
+        )
+
+    else
+
+        plot(
+            canal_centro,
+            "ESTADO TRANSICAO",
+            "#78909C",
+            largura_estado
+        )
+
+    end
+
+end
+
+-- =====================================================
+-- 8. REJEICAO DO MICRO MOVIMENTO
+-- =====================================================
+
+amplitude_candle = high - low
+
+pavio_superior =
+    high - max(open, close)
+
+pavio_inferior =
+    min(open, close) - low
+
+rejeicao_atual_alta =
+    amplitude_candle > 0 and
+    pavio_superior / amplitude_candle >= rejeicao_bloqueio
+
+rejeicao_atual_baixa =
+    amplitude_candle > 0 and
+    pavio_inferior / amplitude_candle >= rejeicao_bloqueio
+
+rejeicao_favoravel_alta =
+    amplitude_candle > 0 and
+    pavio_superior / amplitude_candle < rejeicao_bloqueio
+
+rejeicao_favoravel_baixa =
+    amplitude_candle > 0 and
+    pavio_inferior / amplitude_candle < rejeicao_bloqueio
+
+-- =====================================================
+-- 9. QUALIDADE DE PROGRESSAO
+-- =====================================================
+
+progressao_alta = 0
+progressao_baixa = 0
+
+if close > close[1] then
+    progressao_alta = progressao_alta + 7
+end
+
+if close[1] > close[2] then
+    progressao_alta = progressao_alta + 7
+end
+
+if close[2] > close[3] then
+    progressao_alta = progressao_alta + 6
+end
+
+if close < close[1] then
+    progressao_baixa = progressao_baixa + 7
+end
+
+if close[1] < close[2] then
+    progressao_baixa = progressao_baixa + 7
+end
+
+if close[2] < close[3] then
+    progressao_baixa = progressao_baixa + 6
+end
+
+-- =====================================================
+-- 10. QUALIDADE DA ACELERACAO
+-- =====================================================
+
+qualidade_aceleracao_alta = 0
+qualidade_aceleracao_baixa = 0
+
+if gradiente_curto > 0 then
+    qualidade_aceleracao_alta =
+        qualidade_aceleracao_alta + 10
+end
+
+if gradiente_subindo then
+    qualidade_aceleracao_alta =
+        qualidade_aceleracao_alta + 10
+end
+
+if gradiente_curto < 0 then
+    qualidade_aceleracao_baixa =
+        qualidade_aceleracao_baixa + 10
+end
+
+if gradiente_caindo then
+    qualidade_aceleracao_baixa =
+        qualidade_aceleracao_baixa + 10
+end
+
+-- =====================================================
+-- 11. QUALIDADE DOS CORPOS
+-- =====================================================
+
+qualidade_corpo_alta = 0
+qualidade_corpo_baixa = 0
+
+if close > open then
+    qualidade_corpo_alta =
+        qualidade_corpo_alta + 10
+end
+
+if close < open then
+    qualidade_corpo_baixa =
+        qualidade_corpo_baixa + 10
+end
+
+if media_corpo > 0 and
+   corpo_atual >= media_corpo * limite_corpo then
+
+    if close > open then
+        qualidade_corpo_alta =
+            qualidade_corpo_alta + 10
+    end
+
+    if close < open then
+        qualidade_corpo_baixa =
+            qualidade_corpo_baixa + 10
+    end
+
+end
+
+-- =====================================================
+-- 12. QUALIDADE DA REJEICAO
+-- =====================================================
+
+qualidade_rejeicao_alta = 0
+qualidade_rejeicao_baixa = 0
+
+if rejeicao_favoravel_alta then
+    qualidade_rejeicao_alta = 20
+end
+
+if rejeicao_favoravel_baixa then
+    qualidade_rejeicao_baixa = 20
+end
+
+-- =====================================================
+-- 13. MEMORIA DE CONTINUIDADE
+-- =====================================================
+
+memoria_alta = 0
+memoria_baixa = 0
+
+if close > close[1] then
+    memoria_alta = memoria_alta + 1
+end
+
+if close[1] > close[2] then
+    memoria_alta = memoria_alta + 1
+end
+
+if close[2] > close[3] then
+    memoria_alta = memoria_alta + 1
+end
+
+if close[3] > close[4] then
+    memoria_alta = memoria_alta + 1
+end
+
+if close < close[1] then
+    memoria_baixa = memoria_baixa + 1
+end
+
+if close[1] < close[2] then
+    memoria_baixa = memoria_baixa + 1
+end
+
+if close[2] < close[3] then
+    memoria_baixa = memoria_baixa + 1
+end
+
+if close[3] < close[4] then
+    memoria_baixa = memoria_baixa + 1
+end
+
+memoria_qualidade_alta = 0
+memoria_qualidade_baixa = 0
+
+if memoria_alta >= 3 then
+    memoria_qualidade_alta = 20
+elseif memoria_alta >= 2 then
+    memoria_qualidade_alta = 10
+end
+
+if memoria_baixa >= 3 then
+    memoria_qualidade_baixa = 20
+elseif memoria_baixa >= 2 then
+    memoria_qualidade_baixa = 10
+end
+
+-- =====================================================
+-- 14. PONTUACAO MICRO TOTAL
+-- =====================================================
+
+micro_qualidade_alta =
+    progressao_alta +
+    qualidade_aceleracao_alta +
+    qualidade_corpo_alta +
+    qualidade_rejeicao_alta +
+    memoria_qualidade_alta
+
+micro_qualidade_baixa =
+    progressao_baixa +
+    qualidade_aceleracao_baixa +
+    qualidade_corpo_baixa +
+    qualidade_rejeicao_baixa +
+    memoria_qualidade_baixa
+
+-- =====================================================
+-- 15. CAPACIDADE DE ALCANCAR O ALVO
+-- =====================================================
+
+capacidade_alta =
+    media_range > 0 and
+    distancia_alta > 0 and
+    distancia_alta <= media_range * max_candles_alvo and
+    distancia_alta <= amplitude_estrutura
+
+capacidade_baixa =
+    media_range > 0 and
+    distancia_baixa > 0 and
+    distancia_baixa <= media_range * max_candles_alvo and
+    distancia_baixa <= amplitude_estrutura
+
+-- =====================================================
+-- 16. PONTUACAO DIRECIONAL
+-- =====================================================
+
+pontuacao_alta = 0
+pontuacao_baixa = 0
+
+if tendencia_alta then
+    pontuacao_alta = pontuacao_alta + 25
+end
+
+if tendencia_baixa then
+    pontuacao_baixa = pontuacao_baixa + 25
+end
+
+if micro_alta then
+    pontuacao_alta = pontuacao_alta + 15
+end
+
+if micro_baixa then
+    pontuacao_baixa = pontuacao_baixa + 15
+end
+
+if gradiente_subindo then
+    pontuacao_alta = pontuacao_alta + 15
+end
+
+if gradiente_caindo then
+    pontuacao_baixa = pontuacao_baixa + 15
+end
+
+if close > canal_centro then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if close < canal_centro then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+if close > close[1] then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if close < close[1] then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+if capacidade_alta then
+    pontuacao_alta = pontuacao_alta + 15
+end
+
+if capacidade_baixa then
+    pontuacao_baixa = pontuacao_baixa + 15
+end
+
+if not mercado_lateral then
+    pontuacao_alta = pontuacao_alta + 10
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+-- =====================================================
+-- 17. FAVORECIMENTO DOS ALVOS
+-- =====================================================
+
+diferenca_alta =
+    pontuacao_alta - pontuacao_baixa
+
+diferenca_baixa =
+    pontuacao_baixa - pontuacao_alta
+
+alvo_alta_favorecido =
+    pontuacao_alta >= confianca_minima and
+    diferenca_alta >= diferenca_minima and
+    capacidade_alta
+
+alvo_baixa_favorecido =
+    pontuacao_baixa >= confianca_minima and
+    diferenca_baixa >= diferenca_minima and
+    capacidade_baixa
+
+-- =====================================================
+-- 18. PROTECAO DE CONTINUIDADE
+-- =====================================================
+
+continuidade_alta =
+    micro_qualidade_alta >= qualidade_minima and
+    memoria_alta >= 2 and
+    not rejeicao_atual_alta
+
+continuidade_baixa =
+    micro_qualidade_baixa >= qualidade_minima and
+    memoria_baixa >= 2 and
+    not rejeicao_atual_baixa
+
+-- =====================================================
+-- 19. VALIDACAO FINAL
+-- =====================================================
+
+movimento_aprovado_alta =
+    alvo_alta_favorecido and
+    continuidade_alta and
+    tendencia_alta and
+    micro_alta and
+    not mercado_lateral
+
+movimento_aprovado_baixa =
+    alvo_baixa_favorecido and
+    continuidade_baixa and
+    tendencia_baixa and
+    micro_baixa and
+    not mercado_lateral
+
+-- =====================================================
+-- 20. TOPOS E FUNDOS
+-- =====================================================
+
+amplitude_candle_anterior =
+    high[1] - low[1]
+
+pavio_superior_anterior =
+    high[1] - max(open[1], close[1])
+
+pavio_inferior_anterior =
+    min(open[1], close[1]) - low[1]
+
+rejeicao_topo =
+    amplitude_candle_anterior > 0 and
+    pavio_superior_anterior /
+    amplitude_candle_anterior >= rejeicao_minima
+
+rejeicao_fundo =
+    amplitude_candle_anterior > 0 and
+    pavio_inferior_anterior /
+    amplitude_candle_anterior >= rejeicao_minima
+
+topo_local =
+    high[1] >= highest(high[2], sensibilidade) and
+    high[1] > high
+
+fundo_local =
+    low[1] <= lowest(low[2], sensibilidade) and
+    low[1] < low
+
+-- =====================================================
+-- 21. REVERSOES
+-- =====================================================
+
+reversao_baixa =
+    topo_local and
+    rejeicao_topo and
+    alvo_baixa_favorecido and
+    memoria_baixa >= 1
+
+reversao_alta =
+    fundo_local and
+    rejeicao_fundo and
+    alvo_alta_favorecido and
+    memoria_alta >= 1
+
+-- =====================================================
+-- 22. ENTRADAS CONFIRMADAS
+-- =====================================================
+
+entrada_alta =
+    movimento_aprovado_alta and
+    close > high[1] and
+    close > open
+
+entrada_baixa =
+    movimento_aprovado_baixa and
+    close < low[1] and
+    close < open
+
+-- =====================================================
+-- 23. LINHAS DOS ALVOS
+-- =====================================================
+
+if mostrar_alvos then
+
+    plot(
+        alvo_superior,
+        "PROXIMO TOPO",
+        "#2196FF",
+        2
+    )
+
+    plot(
+        alvo_inferior,
+        "PROXIMO FUNDO",
+        "#A020F0",
+        2
+    )
+
+end
+
+-- =====================================================
+-- 24. DESTAQUE DO ALVO FAVORECIDO
+-- =====================================================
+
+if destacar_favorecido then
+
+    if alvo_alta_favorecido then
+
+        plot(
+            alvo_superior,
+            "ALVO FAVORECIDO ALTA",
+            "#00FFFF",
+            3
+        )
+
+    end
+
+    if alvo_baixa_favorecido then
+
+        plot(
+            alvo_inferior,
+            "ALVO FAVORECIDO BAIXA",
+            "#FF4081",
+            3
+        )
+
+    end
+
+    plot_shape(
+        alvo_alta_favorecido,
+        "RADAR ALVO SUPERIOR",
+        shape_style.triangleup,
+        shape_size.small,
+        "#00FFFF",
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        alvo_baixa_favorecido,
+        "RADAR ALVO INFERIOR",
+        shape_style.triangledown,
+        shape_size.small,
+        "#FF4081",
+        shape_location.abovebar
+    )
+
+end
+
+-- =====================================================
+-- 25. CANAL
+-- =====================================================
+
+if mostrar_canal then
+
+    plot(
+        canal_topo,
+        "CANAL SUPERIOR",
+        "#78909C",
+        1
+    )
+
+    plot(
+        canal_fundo,
+        "CANAL INFERIOR",
+        "#78909C",
+        1
+    )
+
+end
+
+-- =====================================================
+-- 26. ENTRADAS
+-- =====================================================
+
+if mostrar_entradas then
+
+    plot_shape(
+        entrada_alta,
+        "ENTRADA ALTA MICRO CONFIRMADA",
+        shape_style.triangleup,
+        shape_size.small,
+        "#2196FF",
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        entrada_baixa,
+        "ENTRADA BAIXA MICRO CONFIRMADA",
+        shape_style.triangledown,
+        shape_size.small,
+        "#A020F0",
+        shape_location.abovebar
+    )
+
+end
+
+-- =====================================================
+-- 27. REVERSOES
+-- =====================================================
+
+if mostrar_reversoes then
+
+    plot_shape(
+        reversao_alta,
+        "REVERSAO NO FUNDO",
+        shape_style.circle,
+        shape_size.small,
+        "#00C853",
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        reversao_baixa,
+        "REVERSAO NO TOPO",
+        shape_style.circle,
+        shape_size.small,
+        "#FF5252",
+        shape_location.abovebar
+    )
+
+end
