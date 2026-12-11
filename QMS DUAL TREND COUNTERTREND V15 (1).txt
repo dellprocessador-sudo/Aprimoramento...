@@ -1,0 +1,514 @@
+
+instrument {
+    name = "QMS DUAL TREND COUNTERTREND V15",
+    short_name = "QMS DUAL V15",
+    icon = "indicators:MA",
+    overlay = true
+}
+
+-- =========================================
+-- 1. CONFIGURACOES
+-- =========================================
+
+input_group {
+    "GRADIENTE E TENDENCIA",
+
+    periodo_curto = input(8, "Gradiente curto", input.integer, 3, 30, 1),
+    periodo_medio = input(30, "Gradiente medio", input.integer, 10, 80, 1),
+    periodo_micro = input(3, "Microtendencia", input.integer, 2, 10, 1)
+}
+
+input_group {
+    "ESTRUTURA E EXTREMOS",
+
+    periodo_estrutura = input(30, "Periodo estrutura", input.integer, 10, 100, 1),
+    sensibilidade = input(3, "Sensibilidade dos pivos", input.integer, 2, 6, 1),
+    rejeicao_minima = input(0.15, "Rejeicao minima", input.double, 0.05, 0.60, 0.05),
+    proximidade = input(0.25, "Proximidade dos extremos", input.double, 0.10, 0.50, 0.05)
+}
+
+input_group {
+    "CANAL E NIVEIS",
+
+    periodo_canal = input(8, "Periodo do canal", input.integer, 3, 30, 1),
+    periodo_niveis = input(20, "Periodo suporte resistencia", input.integer, 5, 60, 1),
+    periodo_lateral = input(5, "Periodo lateral", input.integer, 2, 15, 1),
+    limite_lateral = input(65, "Limite lateral %", input.integer, 30, 90, 1),
+    divisao_vertical = input(4, "Divisoes da grade", input.integer, 2, 8, 1)
+}
+
+input_group {
+    "LINHAS OPERACIONAIS",
+
+    mostrar_compra_tendencia = input(true, "Compra a favor"),
+    mostrar_venda_tendencia = input(true, "Venda a favor"),
+    mostrar_compra_contra = input(true, "Compra contra"),
+    mostrar_venda_contra = input(true, "Venda contra")
+}
+
+input_group {
+    "VISUAL",
+
+    mostrar_canal = input(true, "Mostrar canal"),
+    mostrar_suporte_resistencia = input(true, "Mostrar suporte e resistencia"),
+    mostrar_centro = input(true, "Mostrar centro"),
+    mostrar_grade = input(true, "Mostrar grade"),
+    mostrar_marcadores = input(true, "Mostrar marcadores")
+}
+
+-- =========================================
+-- 2. GRADIENTE LINEAR
+-- =========================================
+
+gradiente_curto =
+    (close - close[periodo_curto]) / periodo_curto
+
+gradiente_medio =
+    (close - close[periodo_medio]) / periodo_medio
+
+gradiente_anterior =
+    gradiente_curto[1]
+
+micro_alta =
+    close > close[periodo_micro]
+
+micro_baixa =
+    close < close[periodo_micro]
+
+gradiente_subindo =
+    gradiente_curto > gradiente_anterior
+
+gradiente_caindo =
+    gradiente_curto < gradiente_anterior
+
+-- =========================================
+-- 3. TENDENCIA PRINCIPAL
+-- =========================================
+
+tendencia_alta =
+    gradiente_curto > 0 and
+    gradiente_medio > 0
+
+tendencia_baixa =
+    gradiente_curto < 0 and
+    gradiente_medio < 0
+
+-- Confirmacao da microestrutura
+
+alta_confirmada =
+    tendencia_alta and micro_alta
+
+baixa_confirmada =
+    tendencia_baixa and micro_baixa
+
+-- =========================================
+-- 4. CANAL PRINCIPAL
+-- =========================================
+
+canal_topo =
+    highest(high, periodo_canal)
+
+canal_fundo =
+    lowest(low, periodo_canal)
+
+amplitude_canal =
+    canal_topo - canal_fundo
+
+canal_centro =
+    (canal_topo + canal_fundo) / 2
+
+-- =========================================
+-- 5. ESTRUTURA DE MERCADO
+-- =========================================
+
+topo_estrutura =
+    highest(high[1], periodo_estrutura)
+
+fundo_estrutura =
+    lowest(low[1], periodo_estrutura)
+
+amplitude_estrutura =
+    topo_estrutura - fundo_estrutura
+
+posicao_preco =
+    amplitude_estrutura > 0 and
+    (close - fundo_estrutura) / amplitude_estrutura or 0.5
+
+regiao_superior =
+    posicao_preco >= 1 - proximidade
+
+regiao_inferior =
+    posicao_preco <= proximidade
+
+-- =========================================
+-- 6. LATERALIZACAO
+-- =========================================
+
+amplitude_anterior =
+    highest(high[1], periodo_lateral) -
+    lowest(low[1], periodo_lateral)
+
+movimento =
+    abs(close - close[periodo_lateral])
+
+mercado_lateral =
+    amplitude_anterior > 0 and
+    movimento < amplitude_anterior * (limite_lateral / 100)
+
+-- =========================================
+-- 7. SUPORTE E RESISTENCIA
+-- =========================================
+
+resistencia =
+    highest(high[1], periodo_niveis)
+
+suporte =
+    lowest(low[1], periodo_niveis)
+
+-- =========================================
+-- 8. DETECCAO DE PIVOS
+-- =========================================
+
+topo_local =
+    high[1] >= highest(high[2], sensibilidade) and
+    high[1] > high
+
+fundo_local =
+    low[1] <= lowest(low[2], sensibilidade) and
+    low[1] < low
+
+-- =========================================
+-- 9. REJEICAO DOS EXTREMOS
+-- =========================================
+
+amplitude_candle =
+    high[1] - low[1]
+
+pavio_superior =
+    high[1] - max(open[1], close[1])
+
+pavio_inferior =
+    min(open[1], close[1]) - low[1]
+
+rejeicao_topo =
+    amplitude_candle > 0 and
+    pavio_superior / amplitude_candle >= rejeicao_minima
+
+rejeicao_fundo =
+    amplitude_candle > 0 and
+    pavio_inferior / amplitude_candle >= rejeicao_minima
+
+-- =========================================
+-- 10. REVERSOES
+-- =========================================
+
+estrutura_topo =
+    topo_local and
+    (rejeicao_topo or regiao_superior)
+
+estrutura_fundo =
+    fundo_local and
+    (rejeicao_fundo or regiao_inferior)
+
+-- =========================================
+-- 11. ZONAS DE COMPRA E VENDA
+-- =========================================
+
+-- A FAVOR DA TENDENCIA
+
+zona_compra_tendencia =
+    canal_fundo + amplitude_canal * 0.35
+
+zona_venda_tendencia =
+    canal_fundo + amplitude_canal * 0.65
+
+-- CONTRA A TENDENCIA
+
+zona_compra_contra =
+    suporte
+
+zona_venda_contra =
+    resistencia
+
+-- =========================================
+-- 12. CONDICOES OPERACIONAIS
+-- =========================================
+
+-- COMPRA A FAVOR
+
+compra_favor =
+    alta_confirmada and
+    not mercado_lateral and
+    gradiente_subindo
+
+-- VENDA A FAVOR
+
+venda_favor =
+    baixa_confirmada and
+    not mercado_lateral and
+    gradiente_caindo
+
+-- COMPRA CONTRA A TENDENCIA
+-- Exige fundo e rejeicao durante tendencia de baixa
+
+compra_contra =
+    tendencia_baixa and
+    estrutura_fundo and
+    rejeicao_fundo and
+    regiao_inferior
+
+-- VENDA CONTRA A TENDENCIA
+-- Exige topo e rejeicao durante tendencia de alta
+
+venda_contra =
+    tendencia_alta and
+    estrutura_topo and
+    rejeicao_topo and
+    regiao_superior
+
+-- =========================================
+-- 13. CORES
+-- =========================================
+
+cor_compra = "#00C853"
+cor_venda = "#FF5252"
+
+-- =========================================
+-- 14. LINHA DE COMPRA A FAVOR
+-- =========================================
+
+if mostrar_compra_tendencia and
+   tendencia_alta and
+   not mercado_lateral then
+
+    plot(
+        zona_compra_tendencia,
+        "COMPRA A FAVOR DA TENDENCIA",
+        cor_compra,
+        2
+    )
+
+end
+
+-- =========================================
+-- 15. LINHA DE VENDA A FAVOR
+-- =========================================
+
+if mostrar_venda_tendencia and
+   tendencia_baixa and
+   not mercado_lateral then
+
+    plot(
+        zona_venda_tendencia,
+        "VENDA A FAVOR DA TENDENCIA",
+        cor_venda,
+        2
+    )
+
+end
+
+-- =========================================
+-- 16. LINHA DE COMPRA CONTRA
+-- =========================================
+
+if mostrar_compra_contra and compra_contra then
+
+    plot(
+        zona_compra_contra,
+        "COMPRA CONTRA TENDENCIA",
+        cor_compra,
+        3
+    )
+
+end
+
+-- =========================================
+-- 17. LINHA DE VENDA CONTRA
+-- =========================================
+
+if mostrar_venda_contra and venda_contra then
+
+    plot(
+        zona_venda_contra,
+        "VENDA CONTRA TENDENCIA",
+        cor_venda,
+        3
+    )
+
+end
+
+-- =========================================
+-- 18. CANAL PRINCIPAL
+-- =========================================
+
+if mostrar_canal then
+
+    plot(
+        canal_topo,
+        "CANAL SUPERIOR",
+        "#78909C",
+        1
+    )
+
+    plot(
+        canal_fundo,
+        "CANAL INFERIOR",
+        "#78909C",
+        1
+    )
+
+end
+
+-- =========================================
+-- 19. CENTRO
+-- =========================================
+
+if mostrar_centro then
+
+    plot(
+        canal_centro,
+        "CENTRO DO CANAL",
+        "#FFD700",
+        1
+    )
+
+end
+
+-- =========================================
+-- 20. SUPORTE E RESISTENCIA
+-- =========================================
+
+if mostrar_suporte_resistencia then
+
+    plot(
+        resistencia,
+        "RESISTENCIA",
+        "#2196FF",
+        1
+    )
+
+    plot(
+        suporte,
+        "SUPORTE",
+        "#A020F0",
+        1
+    )
+
+end
+
+-- =========================================
+-- 21. GRADE LATERAL
+-- =========================================
+
+if mostrar_grade and
+   mercado_lateral and
+   amplitude_canal > 0 then
+
+    divisao = amplitude_canal / divisao_vertical
+
+    plot(
+        canal_fundo + divisao,
+        "GRADE 1",
+        "#78909C",
+        1
+    )
+
+    if divisao_vertical >= 3 then
+        plot(
+            canal_fundo + divisao * 2,
+            "GRADE 2",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 4 then
+        plot(
+            canal_fundo + divisao * 3,
+            "GRADE 3",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 5 then
+        plot(
+            canal_fundo + divisao * 4,
+            "GRADE 4",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 6 then
+        plot(
+            canal_fundo + divisao * 5,
+            "GRADE 5",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 7 then
+        plot(
+            canal_fundo + divisao * 6,
+            "GRADE 6",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 8 then
+        plot(
+            canal_fundo + divisao * 7,
+            "GRADE 7",
+            "#78909C",
+            1
+        )
+    end
+
+end
+
+-- =========================================
+-- 22. MARCADORES OPERACIONAIS
+-- =========================================
+
+if mostrar_marcadores then
+
+    plot_shape(
+        compra_favor,
+        "COMPRA A FAVOR",
+        shape_style.triangleup,
+        shape_size.small,
+        cor_compra,
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        venda_favor,
+        "VENDA A FAVOR",
+        shape_style.triangledown,
+        shape_size.small,
+        cor_venda,
+        shape_location.abovebar
+    )
+
+    plot_shape(
+        compra_contra,
+        "COMPRA CONTRA",
+        shape_style.circle,
+        shape_size.small,
+        cor_compra,
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        venda_contra,
+        "VENDA CONTRA",
+        shape_style.circle,
+        shape_size.small,
+        cor_venda,
+        shape_location.abovebar
+    )
+
+end

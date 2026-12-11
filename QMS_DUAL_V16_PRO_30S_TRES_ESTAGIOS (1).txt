@@ -1,0 +1,607 @@
+instrument {
+    name = "QMS DUAL TREND COUNTERTREND V16 PRO 30S",
+    short_name = "QMS DUAL V16",
+    icon = "indicators:MA",
+    overlay = true
+}
+
+-- =========================================================
+-- QMS DUAL V16 PRO - 30 SEGUNDOS - ENTRADA EM TRES ESTAGIOS
+-- Somente leitura: nao envia ordens.
+-- Tres estagios: toque, rejeicao e gatilho antecipado.
+-- Sinais intrabar podem mudar antes do fechamento.
+-- =========================================================
+
+input_group {
+    "GRADIENTE E TENDENCIA",
+
+    periodo_curto = input(8, "Gradiente curto", input.integer, 3, 30, 1),
+    periodo_medio = input(30, "Gradiente medio", input.integer, 10, 80, 1),
+    periodo_micro = input(3, "Microtendencia", input.integer, 2, 10, 1)
+}
+
+input_group {
+    "ESTRUTURA E EXTREMOS",
+
+    periodo_estrutura = input(30, "Periodo estrutura", input.integer, 10, 100, 1),
+    sensibilidade = input(3, "Sensibilidade dos pivos", input.integer, 2, 6, 1),
+    rejeicao_minima = input(0.20, "Pavio minimo / amplitude", input.double, 0.05, 0.60, 0.05),
+    proximidade = input(0.25, "Proximidade dos extremos", input.double, 0.10, 0.50, 0.05)
+}
+
+input_group {
+    "CANAL E NIVEIS",
+
+    periodo_canal = input(8, "Periodo do canal", input.integer, 3, 30, 1),
+    periodo_niveis = input(20, "Periodo suporte resistencia", input.integer, 5, 60, 1),
+    periodo_lateral = input(5, "Periodo lateral", input.integer, 2, 15, 1),
+    limite_lateral = input(25, "Limite lateral %", input.integer, 5, 50, 1),
+    tolerancia_toque = input(0.08, "Faixa de toque do canal", input.double, 0.02, 0.20, 0.01),
+    divisao_vertical = input(4, "Divisoes da grade", input.integer, 2, 8, 1)
+}
+
+input_group {
+    "SINAIS OPERACIONAIS",
+
+    mostrar_compra_tendencia = input(true, "Compra a favor"),
+    mostrar_venda_tendencia = input(true, "Venda a favor"),
+    mostrar_compra_contra = input(true, "Compra contra"),
+    mostrar_venda_contra = input(true, "Venda contra"),
+    exigir_cor_candle = input(true, "Exigir candle na direcao do sinal")
+}
+
+input_group {
+    "VISUAL",
+
+    mostrar_canal = input(true, "Mostrar canal"),
+    mostrar_suporte_resistencia = input(true, "Mostrar suporte e resistencia"),
+    mostrar_centro = input(true, "Mostrar centro"),
+    mostrar_grade = input(true, "Mostrar grade lateral"),
+    mostrar_marcadores = input(true, "Mostrar setas e marcadores")
+}
+
+-- =========================================================
+-- 1. GRADIENTE LINEAR
+-- =========================================================
+
+gradiente_curto =
+    (close - close[periodo_curto]) / periodo_curto
+
+gradiente_medio =
+    (close - close[periodo_medio]) / periodo_medio
+
+gradiente_anterior = gradiente_curto[1]
+
+gradiente_subindo = gradiente_curto > gradiente_anterior
+gradiente_caindo = gradiente_curto < gradiente_anterior
+
+micro_alta = close > close[periodo_micro]
+micro_baixa = close < close[periodo_micro]
+
+tendencia_alta =
+    gradiente_curto > 0 and
+    gradiente_medio > 0
+
+tendencia_baixa =
+    gradiente_curto < 0 and
+    gradiente_medio < 0
+
+alta_confirmada = tendencia_alta and micro_alta
+baixa_confirmada = tendencia_baixa and micro_baixa
+
+-- =========================================================
+-- 2. CANAL PRINCIPAL
+-- =========================================================
+
+canal_topo = highest(high, periodo_canal)
+canal_fundo = lowest(low, periodo_canal)
+
+amplitude_canal = canal_topo - canal_fundo
+canal_centro = (canal_topo + canal_fundo) / 2
+
+-- Limites anteriores: usados para testar proximidade sem comparar
+-- o candle atual com um extremo que ele mesmo acabou de criar.
+canal_topo_anterior = highest(high[1], periodo_canal)
+canal_fundo_anterior = lowest(low[1], periodo_canal)
+amplitude_canal_anterior = canal_topo_anterior - canal_fundo_anterior
+
+-- Inclinacao do centro do canal.
+-- Usa a variacao entre candles, sem funcao externa de regressao.
+
+canal_subindo =
+    canal_centro > canal_centro[1] and
+    canal_centro[1] >= canal_centro[2]
+
+canal_caindo =
+    canal_centro < canal_centro[1] and
+    canal_centro[1] <= canal_centro[2]
+
+-- =========================================================
+-- 3. ESTRUTURA E POSICAO DO PRECO
+-- =========================================================
+
+topo_estrutura = highest(high[1], periodo_estrutura)
+fundo_estrutura = lowest(low[1], periodo_estrutura)
+
+amplitude_estrutura = topo_estrutura - fundo_estrutura
+
+posicao_preco =
+    amplitude_estrutura > 0 and
+    (close - fundo_estrutura) / amplitude_estrutura or 0.5
+
+regiao_superior = posicao_preco >= 1 - proximidade
+regiao_inferior = posicao_preco <= proximidade
+
+-- =========================================================
+-- 4. LATERALIZACAO
+-- =========================================================
+
+amplitude_anterior =
+    highest(high[1], periodo_lateral) -
+    lowest(low[1], periodo_lateral)
+
+movimento_liquido = abs(close - close[periodo_lateral])
+
+eficiencia_movimento =
+    amplitude_anterior > 0 and
+    movimento_liquido / amplitude_anterior or 0
+
+-- Lateral quando o deslocamento liquido e pequeno
+-- em relacao a toda a faixa percorrida.
+
+mercado_lateral =
+    amplitude_anterior > 0 and
+    eficiencia_movimento <= (limite_lateral / 100)
+
+-- =========================================================
+-- 5. CLASSIFICACAO DO CANAL
+-- =========================================================
+
+canal_alta =
+    tendencia_alta and
+    canal_subindo and
+    not mercado_lateral
+
+canal_baixa =
+    tendencia_baixa and
+    canal_caindo and
+    not mercado_lateral
+
+canal_lateral =
+    mercado_lateral or
+    (not canal_alta and not canal_baixa)
+
+-- =========================================================
+-- 6. SUPORTE E RESISTENCIA
+-- =========================================================
+
+resistencia = highest(high[1], periodo_niveis)
+suporte = lowest(low[1], periodo_niveis)
+
+-- =========================================================
+-- 7. PIVOS E REJEICAO
+-- =========================================================
+
+-- Pivo confirmado no candle anterior.
+topo_local =
+    high[1] >= highest(high[2], sensibilidade) and
+    high[1] > high
+
+fundo_local =
+    low[1] <= lowest(low[2], sensibilidade) and
+    low[1] < low
+
+amplitude_candle_atual = high - low
+
+pavio_superior_atual =
+    high - max(open, close)
+
+pavio_inferior_atual =
+    min(open, close) - low
+
+rejeicao_topo_atual =
+    amplitude_candle_atual > 0 and
+    pavio_superior_atual / amplitude_candle_atual >= rejeicao_minima
+
+rejeicao_fundo_atual =
+    amplitude_candle_atual > 0 and
+    pavio_inferior_atual / amplitude_candle_atual >= rejeicao_minima
+
+amplitude_candle_anterior = high[1] - low[1]
+
+pavio_superior_anterior =
+    high[1] - max(open[1], close[1])
+
+pavio_inferior_anterior =
+    min(open[1], close[1]) - low[1]
+
+rejeicao_topo_anterior =
+    amplitude_candle_anterior > 0 and
+    pavio_superior_anterior / amplitude_candle_anterior >= rejeicao_minima
+
+rejeicao_fundo_anterior =
+    amplitude_candle_anterior > 0 and
+    pavio_inferior_anterior / amplitude_candle_anterior >= rejeicao_minima
+
+-- =========================================================
+-- 8. PREPARACAO POR TOQUE NAS LINHAS DO CANAL
+-- Usa os limites do canal anterior para evitar que o extremo
+-- do candle atual mova a linha e esconda o toque.
+-- =========================================================
+
+faixa_toque =
+    amplitude_canal_anterior * tolerancia_toque
+
+toque_linha_inferior =
+    amplitude_canal_anterior > 0 and
+    low <= canal_fundo_anterior + faixa_toque
+
+toque_linha_superior =
+    amplitude_canal_anterior > 0 and
+    high >= canal_topo_anterior - faixa_toque
+
+-- Preparacao: toque na linha inferior para CALL e superior para PUT.
+-- O toque sozinho nao e ordem nem confirmacao de entrada.
+
+preparacao_call = toque_linha_inferior
+preparacao_put = toque_linha_superior
+
+-- =========================================================
+-- 9. ANTECIPACAO POR REJEICAO
+-- =========================================================
+
+amplitude_candle_atual = high - low
+
+pavio_superior_atual =
+    high - max(open, close)
+
+pavio_inferior_atual =
+    min(open, close) - low
+
+rejeicao_topo_atual =
+    amplitude_candle_atual > 0 and
+    pavio_superior_atual / amplitude_candle_atual >= rejeicao_minima
+
+rejeicao_fundo_atual =
+    amplitude_candle_atual > 0 and
+    pavio_inferior_atual / amplitude_candle_atual >= rejeicao_minima
+
+candle_compra_ok =
+    not exigir_cor_candle or close >= open
+
+candle_venda_ok =
+    not exigir_cor_candle or close <= open
+
+-- Antecipacao: o toque foi seguido de pavio de rejeicao.
+-- Ainda pode mudar enquanto o candle estiver aberto.
+
+antecipacao_call =
+    preparacao_call and
+    rejeicao_fundo_atual and
+    candle_compra_ok
+
+antecipacao_put =
+    preparacao_put and
+    rejeicao_topo_atual and
+    candle_venda_ok
+
+-- =========================================================
+-- 10. GATILHO DE ENTRADA ANTECIPADA
+-- Exige recuperacao/perda do ponto medio do candle de rejeicao.
+-- Nao espera rompimento da maxima/minima anterior.
+-- =========================================================
+
+meio_candle_atual =
+    (high + low) / 2
+
+gatilho_call =
+    antecipacao_call and
+    close > meio_candle_atual
+
+gatilho_put =
+    antecipacao_put and
+    close < meio_candle_atual
+
+-- Classificacao: continua a tendencia ou tenta reverter.
+call_continuacao =
+    gatilho_call and canal_alta
+
+call_reversao =
+    gatilho_call and tendencia_baixa
+
+put_continuacao =
+    gatilho_put and canal_baixa
+
+put_reversao =
+    gatilho_put and tendencia_alta
+
+-- =========================================================
+-- 11. SINAIS ORIGINAIS DO V16 PRESERVADOS
+-- =========================================================
+
+-- A FAVOR DA TENDENCIA
+compra_favor =
+    canal_alta and
+    alta_confirmada and
+    gradiente_subindo and
+    close >= canal_centro and
+    candle_compra_ok
+
+venda_favor =
+    canal_baixa and
+    baixa_confirmada and
+    gradiente_caindo and
+    close <= canal_centro and
+    candle_venda_ok
+
+-- CONTRA A TENDENCIA: reversao antecipada na linha do canal.
+compra_contra =
+    call_reversao
+
+venda_contra =
+    put_reversao
+
+-- Reduz repeticao de sinais em candles consecutivos.
+preparacao_call_sinal =
+    preparacao_call and not preparacao_call[1]
+
+preparacao_put_sinal =
+    preparacao_put and not preparacao_put[1]
+
+antecipacao_call_sinal =
+    antecipacao_call and not antecipacao_call[1]
+
+antecipacao_put_sinal =
+    antecipacao_put and not antecipacao_put[1]
+
+gatilho_call_sinal =
+    gatilho_call and not gatilho_call[1]
+
+gatilho_put_sinal =
+    gatilho_put and not gatilho_put[1]
+
+compra_favor_sinal =
+    compra_favor and not compra_favor[1]
+
+venda_favor_sinal =
+    venda_favor and not venda_favor[1]
+
+-- =========================================================
+-- 12. CORES
+-- =========================================================
+
+cor_compra = "#2196FF"
+cor_venda = "#A020F0"
+cor_canal_alta = "#00C853"
+cor_canal_baixa = "#FF5252"
+cor_canal_lateral = "#78909C"
+
+-- =========================================================
+-- 13. LINHAS DE ZONAS OPERACIONAIS
+-- =========================================================
+
+zona_compra_tendencia =
+    canal_fundo + amplitude_canal * 0.35
+
+zona_venda_tendencia =
+    canal_fundo + amplitude_canal * 0.65
+
+-- As linhas de zonas nao sao sinais de entrada.
+-- Mostram apenas regioes calculadas do canal.
+
+if mostrar_canal and amplitude_canal > 0 then
+
+    plot(
+        canal_topo,
+        "CANAL SUPERIOR",
+        canal_lateral and cor_canal_lateral or
+        canal_alta and cor_canal_alta or cor_canal_baixa,
+        2
+    )
+
+    plot(
+        canal_fundo,
+        "CANAL INFERIOR",
+        canal_lateral and cor_canal_lateral or
+        canal_alta and cor_canal_alta or cor_canal_baixa,
+        2
+    )
+
+end
+
+-- =========================================================
+-- 14. CENTRO DO CANAL
+-- =========================================================
+
+if mostrar_centro then
+    plot(
+        canal_centro,
+        "CENTRO DO CANAL",
+        "#FFD700",
+        1
+    )
+end
+
+-- =========================================================
+-- 15. SUPORTE E RESISTENCIA
+-- =========================================================
+
+if mostrar_suporte_resistencia then
+
+    plot(
+        resistencia,
+        "RESISTENCIA",
+        "#2196FF",
+        1
+    )
+
+    plot(
+        suporte,
+        "SUPORTE",
+        "#A020F0",
+        1
+    )
+
+end
+
+-- =========================================================
+-- 16. GRADE LATERAL
+-- =========================================================
+
+if mostrar_grade and mercado_lateral and amplitude_canal > 0 then
+
+    divisao = amplitude_canal / divisao_vertical
+
+    plot(
+        canal_fundo + divisao,
+        "GRADE 1",
+        "#78909C",
+        1
+    )
+
+    if divisao_vertical >= 3 then
+        plot(
+            canal_fundo + divisao * 2,
+            "GRADE 2",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 4 then
+        plot(
+            canal_fundo + divisao * 3,
+            "GRADE 3",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 5 then
+        plot(
+            canal_fundo + divisao * 4,
+            "GRADE 4",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 6 then
+        plot(
+            canal_fundo + divisao * 5,
+            "GRADE 5",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 7 then
+        plot(
+            canal_fundo + divisao * 6,
+            "GRADE 6",
+            "#78909C",
+            1
+        )
+    end
+
+    if divisao_vertical >= 8 then
+        plot(
+            canal_fundo + divisao * 7,
+            "GRADE 7",
+            "#78909C",
+            1
+        )
+    end
+
+end
+
+-- =========================================================
+-- 17. MARCADORES EM TRES ESTAGIOS
+-- 1) Preparacao: toque na linha.
+-- 2) Antecipacao: rejeicao aparece.
+-- 3) Entrada: preco recupera/perde o meio do candle.
+-- =========================================================
+
+if mostrar_marcadores then
+
+    -- ESTAGIO 1: PREPARACAO (amarelo)
+    plot_shape(
+        preparacao_call_sinal,
+        "PREPARAR CALL - TOQUE LINHA INFERIOR",
+        shape_style.circle,
+        shape_size.small,
+        "#FFD700",
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        preparacao_put_sinal,
+        "PREPARAR PUT - TOQUE LINHA SUPERIOR",
+        shape_style.circle,
+        shape_size.small,
+        "#FFD700",
+        shape_location.abovebar
+    )
+
+    -- ESTAGIO 2: ANTECIPACAO (branco)
+    plot_shape(
+        antecipacao_call_sinal,
+        "CALL EM OBSERVACAO - REJEICAO",
+        shape_style.circle,
+        shape_size.small,
+        "#FFFFFF",
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        antecipacao_put_sinal,
+        "PUT EM OBSERVACAO - REJEICAO",
+        shape_style.circle,
+        shape_size.small,
+        "#FFFFFF",
+        shape_location.abovebar
+    )
+
+    -- ESTAGIO 3: GATILHO DE ENTRADA (setas)
+    plot_shape(
+        gatilho_call_sinal,
+        "ENTRADA CALL ANTECIPADA",
+        shape_style.triangleup,
+        shape_size.small,
+        cor_compra,
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        gatilho_put_sinal,
+        "ENTRADA PUT ANTECIPADA",
+        shape_style.triangledown,
+        shape_size.small,
+        cor_venda,
+        shape_location.abovebar
+    )
+
+    -- Sinais de tendencia do V16 preservados
+    plot_shape(
+        mostrar_compra_tendencia and compra_favor_sinal,
+        "CALL A FAVOR DA TENDENCIA",
+        shape_style.triangleup,
+        shape_size.small,
+        cor_compra,
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        mostrar_venda_tendencia and venda_favor_sinal,
+        "PUT A FAVOR DA TENDENCIA",
+        shape_style.triangledown,
+        shape_size.small,
+        cor_venda,
+        shape_location.abovebar
+    )
+
+end
+
+-- =========================================================
+-- FIM - QMS DUAL V16 PRO 30S
+-- =========================================================
