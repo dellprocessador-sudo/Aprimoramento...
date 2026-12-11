@@ -1,0 +1,395 @@
+
+instrument {
+    name = "QMS NEXT TARGET RADAR V2",
+    short_name = "QMS TARGET V2",
+    icon = "indicators:MA",
+    overlay = true
+}
+
+-- =========================================
+-- 1. CONFIGURACOES
+-- =========================================
+
+input_group {
+    "TENDENCIA E MOVIMENTO",
+
+    periodo_curto = input(8, "Gradiente curto", input.integer, 3, 30, 1),
+    periodo_medio = input(30, "Gradiente medio", input.integer, 10, 80, 1),
+    periodo_micro = input(3, "Microtendencia", input.integer, 2, 10, 1)
+}
+
+input_group {
+    "ALVOS E ESTRUTURA",
+
+    periodo_alvo = input(20, "Periodo dos alvos", input.integer, 5, 60, 1),
+    periodo_estrutura = input(30, "Periodo da estrutura", input.integer, 10, 100, 1),
+    sensibilidade = input(3, "Sensibilidade dos pivos", input.integer, 2, 6, 1)
+}
+
+input_group {
+    "FILTROS",
+
+    rejeicao_minima = input(0.15, "Rejeicao minima", input.double, 0.05, 0.60, 0.05),
+    limite_lateral = input(65, "Filtro lateral %", input.integer, 30, 90, 1),
+    confianca_minima = input(60, "Pontuacao minima", input.integer, 40, 90, 5),
+    diferenca_minima = input(10, "Diferenca para favorecer alvo", input.integer, 5, 40, 5)
+}
+
+input_group {
+    "VISUAL",
+
+    mostrar_alvos = input(true, "Mostrar alvos"),
+    mostrar_canal = input(true, "Mostrar canal"),
+    mostrar_entradas = input(true, "Mostrar entradas"),
+    mostrar_reversoes = input(true, "Mostrar reversoes"),
+    destacar_favorecido = input(true, "Destacar alvo favorecido")
+}
+
+-- =========================================
+-- 2. GRADIENTE LINEAR
+-- =========================================
+
+gradiente_curto =
+    (close - close[periodo_curto]) / periodo_curto
+
+gradiente_medio =
+    (close - close[periodo_medio]) / periodo_medio
+
+gradiente_anterior = gradiente_curto[1]
+
+micro_alta = close > close[periodo_micro]
+micro_baixa = close < close[periodo_micro]
+
+gradiente_subindo = gradiente_curto > gradiente_anterior
+gradiente_caindo = gradiente_curto < gradiente_anterior
+
+tendencia_alta =
+    gradiente_curto > 0 and gradiente_medio > 0
+
+tendencia_baixa =
+    gradiente_curto < 0 and gradiente_medio < 0
+
+-- =========================================
+-- 3. CANAL
+-- =========================================
+
+canal_topo = highest(high, 8)
+canal_fundo = lowest(low, 8)
+canal_centro = (canal_topo + canal_fundo) / 2
+
+-- =========================================
+-- 4. ALVOS PROXIMOS
+-- =========================================
+
+alvo_superior =
+    highest(high[1], periodo_alvo)
+
+alvo_inferior =
+    lowest(low[1], periodo_alvo)
+
+distancia_alta = alvo_superior - close
+distancia_baixa = close - alvo_inferior
+
+amplitude_estrutura =
+    highest(high[1], periodo_estrutura) -
+    lowest(low[1], periodo_estrutura)
+
+-- =========================================
+-- 5. LATERALIZACAO
+-- =========================================
+
+amplitude_anterior =
+    highest(high[1], 5) -
+    lowest(low[1], 5)
+
+movimento = abs(close - close[5])
+
+mercado_lateral =
+    amplitude_anterior > 0 and
+    movimento < amplitude_anterior * (limite_lateral / 100)
+
+-- =========================================
+-- 6. PONTUACAO DE ALTA
+-- =========================================
+
+pontuacao_alta = 0
+
+if tendencia_alta then
+    pontuacao_alta = pontuacao_alta + 25
+end
+
+if micro_alta then
+    pontuacao_alta = pontuacao_alta + 15
+end
+
+if gradiente_subindo then
+    pontuacao_alta = pontuacao_alta + 15
+end
+
+if close > canal_centro then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if close > close[1] then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+if distancia_alta > 0 and
+   amplitude_estrutura > 0 and
+   distancia_alta <= amplitude_estrutura then
+
+    pontuacao_alta = pontuacao_alta + 15
+end
+
+if not mercado_lateral then
+    pontuacao_alta = pontuacao_alta + 10
+end
+
+-- =========================================
+-- 7. PONTUACAO DE BAIXA
+-- =========================================
+
+pontuacao_baixa = 0
+
+if tendencia_baixa then
+    pontuacao_baixa = pontuacao_baixa + 25
+end
+
+if micro_baixa then
+    pontuacao_baixa = pontuacao_baixa + 15
+end
+
+if gradiente_caindo then
+    pontuacao_baixa = pontuacao_baixa + 15
+end
+
+if close < canal_centro then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+if close < close[1] then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+if distancia_baixa > 0 and
+   amplitude_estrutura > 0 and
+   distancia_baixa <= amplitude_estrutura then
+
+    pontuacao_baixa = pontuacao_baixa + 15
+end
+
+if not mercado_lateral then
+    pontuacao_baixa = pontuacao_baixa + 10
+end
+
+-- =========================================
+-- 8. IDENTIFICACAO DO ALVO FAVORECIDO
+-- =========================================
+
+diferenca_alta =
+    pontuacao_alta - pontuacao_baixa
+
+diferenca_baixa =
+    pontuacao_baixa - pontuacao_alta
+
+alvo_alta_favorecido =
+    pontuacao_alta >= confianca_minima and
+    diferenca_alta >= diferenca_minima and
+    distancia_alta > 0
+
+alvo_baixa_favorecido =
+    pontuacao_baixa >= confianca_minima and
+    diferenca_baixa >= diferenca_minima and
+    distancia_baixa > 0
+
+-- =========================================
+-- 9. REJEICAO DE TOPO E FUNDO
+-- =========================================
+
+amplitude_candle = high[1] - low[1]
+
+pavio_superior =
+    high[1] - max(open[1], close[1])
+
+pavio_inferior =
+    min(open[1], close[1]) - low[1]
+
+rejeicao_topo =
+    amplitude_candle > 0 and
+    pavio_superior / amplitude_candle >= rejeicao_minima
+
+rejeicao_fundo =
+    amplitude_candle > 0 and
+    pavio_inferior / amplitude_candle >= rejeicao_minima
+
+topo_local =
+    high[1] >= highest(high[2], sensibilidade) and
+    high[1] > high
+
+fundo_local =
+    low[1] <= lowest(low[2], sensibilidade) and
+    low[1] < low
+
+-- =========================================
+-- 10. REVERSOES
+-- =========================================
+
+reversao_baixa =
+    topo_local and
+    rejeicao_topo and
+    alvo_baixa_favorecido
+
+reversao_alta =
+    fundo_local and
+    rejeicao_fundo and
+    alvo_alta_favorecido
+
+-- =========================================
+-- 11. ENTRADAS DE CONTINUIDADE
+-- =========================================
+
+entrada_alta =
+    alvo_alta_favorecido and
+    tendencia_alta and
+    micro_alta and
+    gradiente_subindo and
+    not mercado_lateral and
+    close > high[1]
+
+entrada_baixa =
+    alvo_baixa_favorecido and
+    tendencia_baixa and
+    micro_baixa and
+    gradiente_caindo and
+    not mercado_lateral and
+    close < low[1]
+
+-- =========================================
+-- 12. LINHAS DOS ALVOS
+-- =========================================
+
+if mostrar_alvos then
+
+    plot(
+        alvo_superior,
+        "PROXIMO TOPO",
+        "#2196FF",
+        2
+    )
+
+    plot(
+        alvo_inferior,
+        "PROXIMO FUNDO",
+        "#A020F0",
+        2
+    )
+
+end
+
+-- =========================================
+-- 13. DESTAQUE DO ALVO FAVORECIDO
+-- =========================================
+
+if destacar_favorecido then
+
+    if alvo_alta_favorecido then
+        plot(
+            alvo_superior,
+            "ALVO FAVORECIDO ALTA",
+            "#00FFFF",
+            3
+        )
+    end
+
+    if alvo_baixa_favorecido then
+        plot(
+            alvo_inferior,
+            "ALVO FAVORECIDO BAIXA",
+            "#FF4081",
+            3
+        )
+    end
+
+    plot_shape(
+        alvo_alta_favorecido,
+        "RADAR ALVO SUPERIOR",
+        shape_style.triangleup,
+        shape_size.small,
+        "#00FFFF",
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        alvo_baixa_favorecido,
+        "RADAR ALVO INFERIOR",
+        shape_style.triangledown,
+        shape_size.small,
+        "#FF4081",
+        shape_location.abovebar
+    )
+
+end
+
+-- =========================================
+-- 14. CANAL
+-- =========================================
+
+if mostrar_canal then
+
+    plot(canal_topo, "CANAL SUPERIOR", "#78909C", 1)
+    plot(canal_fundo, "CANAL INFERIOR", "#78909C", 1)
+    plot(canal_centro, "CENTRO DO CANAL", "#FFD700", 1)
+
+end
+
+-- =========================================
+-- 15. ENTRADAS
+-- =========================================
+
+if mostrar_entradas then
+
+    plot_shape(
+        entrada_alta,
+        "ENTRADA ALTA",
+        shape_style.triangleup,
+        shape_size.small,
+        "#2196FF",
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        entrada_baixa,
+        "ENTRADA BAIXA",
+        shape_style.triangledown,
+        shape_size.small,
+        "#A020F0",
+        shape_location.abovebar
+    )
+
+end
+
+-- =========================================
+-- 16. REVERSOES
+-- =========================================
+
+if mostrar_reversoes then
+
+    plot_shape(
+        reversao_alta,
+        "REVERSAO NO FUNDO",
+        shape_style.circle,
+        shape_size.small,
+        "#00C853",
+        shape_location.belowbar
+    )
+
+    plot_shape(
+        reversao_baixa,
+        "REVERSAO NO TOPO",
+        shape_style.circle,
+        shape_size.small,
+        "#FF5252",
+        shape_location.abovebar
+    )
+
+end
